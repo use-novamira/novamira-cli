@@ -129,6 +129,13 @@ test("refresh rotates safely, migrates old scopes, fails closed, and gates 401 r
       if (mode === "invalid")
         return Response.json({ error: "invalid_grant" }, { status: 400 });
       if (mode === "lost") throw new Error("response lost");
+      if (mode === "challenge")
+        return new Response("<html>Checking your browser</html>", {
+          status: 403,
+          headers: { "content-type": "text/html" },
+        });
+      if (mode === "unavailable")
+        return Response.json({ error: "server_error" }, { status: 503 });
       return token(
         mode === "migrate"
           ? "mcp"
@@ -207,11 +214,19 @@ test("refresh rotates safely, migrates old scopes, fails closed, and gates 401 r
     assert.equal(refreshRequests, afterInvalid);
 
     current.credentials.record = credential("access-1", "refresh-1", -1);
-    mode = "lost";
-    await assert.rejects(current.lifecycle.getAccessToken(), {
-      code: "auth_expired",
-    });
-    assert.equal(current.credentials.record, undefined);
+    // Without a usable answer from the site the credential is kept: the next call can refresh.
+    for (const [missing, code] of [
+      ["lost", "network_error"],
+      ["challenge", "rest_error"],
+      ["unavailable", "auth_denied"],
+    ]) {
+      mode = missing;
+      await assert.rejects(current.lifecycle.getAccessToken(), { code });
+      assert.equal(current.credentials.record.refreshToken, "refresh-1");
+    }
+    mode = "success";
+    assert.equal(await current.lifecycle.getAccessToken(), "access-2");
+    assert.equal(current.credentials.record.refreshToken, "refresh-2");
 
     current.credentials.record = credential("access-1", "refresh-1", 3600);
     apiRequests = 0;

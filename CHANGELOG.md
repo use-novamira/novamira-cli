@@ -6,6 +6,10 @@
 
 - `novamira update` works again on Windows with Node.js 20.12 or newer, where
   it ended with "An unexpected internal error occurred".
+- A token refresh that gets no usable answer from the site, such as a network
+  error, a timeout or a firewall page, no longer removes the stored login. The
+  next command refreshes again, where you previously had to run
+  `novamira auth login` after a single failed attempt.
 
 ## 1.4.0
 

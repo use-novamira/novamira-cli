@@ -259,12 +259,19 @@ export class TokenLifecycle implements AccessTokenProvider {
       if (current.accessToken !== rejectedAccessToken) return current;
       if (!force && !this.needsRefresh(current)) return current;
 
+      let token: TokenResponse;
       try {
-        const token = await this.submitRefresh(
-          authorization,
-          resource,
-          current,
-        );
+        token = await this.submitRefresh(authorization, resource, current);
+      } catch (cause) {
+        // No usable answer from the site says nothing about the refresh credential: keep it for the
+        // next call. If the site did rotate it, that call is refused and removes it below.
+        if (refreshAnswerMissing(cause)) throw cause;
+        await this.credentials
+          .deleteUnderLock(this.target)
+          .catch(() => undefined);
+        throw reauthorizationRequired(cause);
+      }
+      try {
         if (!scopeTransitionAllowed(current.scope, token.scope))
           throw invalidRefresh();
         const expiresAt = expiryFrom(token.expires_in, this.now());
@@ -406,6 +413,15 @@ function reauthorizationRequired(cause: unknown): CliError {
         ? { remoteCode: cause.remoteCode }
         : {}),
     },
+  );
+}
+
+function refreshAnswerMissing(cause: unknown): boolean {
+  return (
+    cause instanceof CliError &&
+    (cause.code === "network_error" ||
+      cause.code === "rest_error" ||
+      cause.retryable)
   );
 }
 
