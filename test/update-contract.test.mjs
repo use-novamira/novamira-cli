@@ -444,14 +444,33 @@ test("the installer targets the queried registry and the Windows npm shim", () =
       ],
     },
   );
-  assert.equal(
-    installCommandFor(
-      "1.2.3",
-      "C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\x.js",
-      DEFAULT_REGISTRY,
-      "win32",
-    ).command,
-    "npm.cmd",
+  const windowsModule =
+    "C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\x.js";
+  // Node starts a .cmd shim only through the shell.
+  assert.deepEqual(
+    installCommandFor("1.2.3", windowsModule, DEFAULT_REGISTRY, "win32"),
+    {
+      command: "npm.cmd",
+      args: [
+        "install",
+        "--global",
+        "--ignore-scripts",
+        "--registry",
+        DEFAULT_REGISTRY,
+        "@novamira/cli@1.2.3",
+      ],
+      shell: true,
+    },
+  );
+  assert.throws(
+    () =>
+      installCommandFor(
+        "1.2.3",
+        windowsModule,
+        "https://registry.example.com/?a=1&calc.exe",
+        "win32",
+      ),
+    { code: "usage_error" },
   );
 });
 

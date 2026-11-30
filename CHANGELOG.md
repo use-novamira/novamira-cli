@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `novamira update` works again on Windows with Node.js 20.12 or newer, where
+  it ended with "An unexpected internal error occurred".
+
 ## 1.4.0
 
 ### Tweak

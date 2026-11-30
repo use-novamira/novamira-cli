@@ -11,7 +11,12 @@ import { DEFAULT_REGISTRY, PACKAGE_NAME } from "./registry.js";
 export interface InstallCommand {
   readonly command: string;
   readonly args: readonly string[];
+  /** Run through the system shell: Windows starts a .cmd shim no other way. */
+  readonly shell?: boolean;
 }
+
+/** What a shell passes on as one argument, unchanged and without quoting. */
+const SHELL_SAFE_ARGUMENT = /^[A-Za-z0-9@._:/=+~-]+$/;
 
 export interface InstallRunner {
   run(
@@ -40,18 +45,23 @@ export function installCommandFor(
       command: "bun",
       args: ["add", "--global", "--registry", registry, specifier],
     };
-  return {
-    // Windows resolves npm through a shim, and spawn without a shell needs it.
-    command: platform === "win32" ? "npm.cmd" : "npm",
-    args: [
-      "install",
-      "--global",
-      "--ignore-scripts",
-      "--registry",
-      registry,
-      specifier,
-    ],
-  };
+  const args = [
+    "install",
+    "--global",
+    "--ignore-scripts",
+    "--registry",
+    registry,
+    specifier,
+  ];
+  if (platform !== "win32") return { command: "npm", args };
+  // Windows resolves npm through a .cmd shim, which Node only starts through
+  // the shell. Nothing is quoted there, so every argument has to be plain.
+  if (!args.every((argument) => SHELL_SAFE_ARGUMENT.test(argument)))
+    throw new CliError(
+      "usage_error",
+      `The package registry URL cannot be passed to npm from here. Install ${specifier} from that registry by hand instead.`,
+    );
+  return { command: "npm.cmd", args, shell: true };
 }
 
 export class SpawnInstallRunner implements InstallRunner {
@@ -62,11 +72,13 @@ export class SpawnInstallRunner implements InstallRunner {
     onOutput: (chunk: string) => void,
   ): Promise<number> {
     return new Promise<number>((resolve, reject) => {
-      const child = spawn(command.command, [...command.args], {
-        shell: false,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const shell = command.shell === true;
+      // The shell takes one command line: its arguments were checked to need no quoting.
+      const child = spawn(
+        shell ? [command.command, ...command.args].join(" ") : command.command,
+        shell ? [] : [...command.args],
+        { shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+      );
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
