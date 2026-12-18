@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- The installers put the Novamira skill in the folders where Antigravity,
+  Antigravity CLI, fx, Goose and Zencoder now look for their skills.
+
 ### Fixed
 
 - `novamira update` works again on Windows with Node.js 20.12 or newer, where
