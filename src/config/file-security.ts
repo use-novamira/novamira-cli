@@ -364,7 +364,7 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
     // the owner-only ACL it would have written is already in place. Only a
     // postcondition that verifies as safe rescues the failure; an unsafe or
     // unreadable one stays an error, so the security contract never weakens.
-    let verified = false;
+    let verified: boolean;
     try {
       verified = await this.verify(path, directory);
     } catch {
