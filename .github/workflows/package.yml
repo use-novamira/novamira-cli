@@ -15,13 +15,13 @@ jobs:
   embedded:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.19
+          bun-version: 1.4.5
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.9.7
@@ -37,13 +37,13 @@ jobs:
         node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.19
+          bun-version: 1.4.5
       - run: npm config set ignore-scripts true
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
@@ -61,13 +61,13 @@ jobs:
         node: [22, 24]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.19
+          bun-version: 1.4.5
       - run: npm config set ignore-scripts true
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run lint
