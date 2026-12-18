@@ -180,12 +180,21 @@ function runtimeCheck(
   nodeVersion: string,
   platform: NodeJS.Platform,
 ): Omit<DoctorCheck, "id"> {
-  const major = Number(nodeVersion.split(".")[0]);
-  const evidence = { nodeVersion, platform, minimumMajor: 22 };
-  if (!Number.isSafeInteger(major) || major < 22)
+  const [major = NaN, minor = NaN] = nodeVersion.split(".").map(Number);
+  const evidence = {
+    nodeVersion,
+    platform,
+    minimumMajor: 22,
+    minimumVersion: "22.12.0",
+  };
+  if (
+    !Number.isSafeInteger(major) ||
+    major < 22 ||
+    (major === 22 && !(minor >= 12))
+  )
     return {
       status: "fail",
-      summary: "Node.js 22 or newer is required.",
+      summary: "Node.js 22.12 or newer is required.",
       evidence,
     };
   if (

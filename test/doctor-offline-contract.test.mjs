@@ -202,6 +202,20 @@ test("offline check IDs are stable and local pass, warn, and fail states remain 
       ),
       "fail",
     );
+    assert.equal(
+      await statusOf(
+        { ...dependencies, nodeVersion: "22.11.0" },
+        "runtime.node",
+      ),
+      "fail",
+    );
+    assert.equal(
+      await statusOf(
+        { ...dependencies, nodeVersion: "22.12.0" },
+        "runtime.node",
+      ),
+      "pass",
+    );
 
     assert.equal(await statusOf(dependencies, "storage.permissions"), "warn");
     await mkdir(missingRoot, { mode: 0o700 });

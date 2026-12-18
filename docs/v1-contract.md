@@ -13,7 +13,7 @@ This document is normative for CLI major version 1. It fixes the values consumed
 | public repository | <https://github.com/use-novamira/novamira-cli> |
 | package manager | Bun 1.2+ |
 | lockfile | `bun.lock` |
-| runtime | Node.js 22+; CI and package acceptance run Node 22 and Node 24 |
+| runtime | Node.js 22.12+; CI and package acceptance run Node 22 and Node 24 |
 | modules | ESM only |
 | build output | compiled JavaScript in `dist/`, with a Node shebang |
 | lint / format | ESLint / Prettier |

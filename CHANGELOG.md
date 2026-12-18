@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The CLI now requires Node.js 22.12 or newer.
 - The installers put the Novamira skill in the folders where Antigravity,
   Antigravity CLI, fx, Goose and Zencoder now look for their skills.
 

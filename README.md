@@ -11,7 +11,7 @@ bundled agent guidance.
 
 ## Requirements
 
-- Node.js 22 or newer (the installers require 22.20 or newer, for the agent
+- Node.js 22.12 or newer (the installers require 22.20 or newer, for the agent
   skill installation)
 - A compatible WordPress 6.9+ site with Novamira 1.11.1+
 

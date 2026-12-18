@@ -191,7 +191,7 @@ test("runtime dependencies and publish roots remain minimal and protocol-free", 
   const lock = JSON.parse(
     (await readFile("bun.lock", "utf8")).replace(/,\s*([}\]])/g, "$1"),
   );
-  assert.deepEqual(packageJson.dependencies, { commander: "^14.0.0" });
+  assert.deepEqual(packageJson.dependencies, { commander: "^15.0.0" });
   assert.deepEqual(lock.workspaces[""].dependencies, packageJson.dependencies);
   assert.deepEqual(packageJson.files, [
     "dist",

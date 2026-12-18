@@ -56,9 +56,9 @@ try {
   );
   assert.equal(packageJson.license, "AGPL-3.0-or-later");
   assert.equal(packageJson.author, "Ovation S.r.l.");
-  assert.equal(packageJson.engines.node, ">=22");
+  assert.equal(packageJson.engines.node, ">=22.12");
   assert.deepEqual(packageJson.bin, { novamira: "dist/index.js" });
-  assert.deepEqual(packageJson.dependencies, { commander: "^14.0.0" });
+  assert.deepEqual(packageJson.dependencies, { commander: "^15.0.0" });
   assert.equal(packageJson.publishConfig.access, "public");
   assert.equal(packageJson.publishConfig.provenance, true);
   for (const lifecycle of ["preinstall", "install", "postinstall", "prepare"])
