@@ -24,7 +24,7 @@ jobs:
           bun-version: 1.4.5
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.9.7
+          deno-version: v2.9.9
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run embedded:acceptance
 
