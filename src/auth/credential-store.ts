@@ -15,6 +15,8 @@ export interface CredentialStoreOptions {
   readonly platform?: NodeJS.Platform;
   readonly preference?: "auto" | "file";
   readonly executor?: CommandExecutor;
+  /** How the Windows backend checks that PowerShell is installed. */
+  readonly isFile?: (path: string) => boolean;
   readonly onWarning?: (message: string) => void;
 }
 
@@ -26,10 +28,11 @@ export async function createCredentialStore(
 ): Promise<CredentialStore> {
   if (options.preference !== "file") {
     const platform = options.platform ?? process.platform;
-    const backend =
-      options.executor === undefined
-        ? osCredentialBackend(platform)
-        : osCredentialBackend(platform, options.executor);
+    const backend = osCredentialBackend(
+      platform,
+      options.executor,
+      options.isFile,
+    );
     if (await backend.probe())
       return new LockedCredentialStore(locks, backend, options.onWarning);
   }

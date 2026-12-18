@@ -340,8 +340,6 @@ test("the Windows credential backend stores realistic tokens within the credenti
           "trailing values are appended to the command text, not bound to $args",
         );
         const script = args[5];
-        if (script === "$PSVersionTable.PSVersion.ToString()")
-          return { code: 0, stdout: "5.1\n" };
         assert.doesNotMatch(script, /\$args\[/);
         assert.match(script, /\}\nelseif\(/);
         assert.match(script, /\}\nelse\{/);
@@ -372,7 +370,7 @@ test("the Windows credential backend stores realistic tokens within the credenti
       current.paths.credentialsDir,
       current.locks,
       current.security,
-      { platform: "win32", executor },
+      { platform: "win32", executor, isFile: () => true },
     );
     assert.equal(keychain.diagnostic().backend, "windows-credential-manager");
     await keychain.replace(target, windowsSizedRecord);
@@ -383,6 +381,48 @@ test("the Windows credential backend stores realistic tokens within the credenti
     assert.equal(await keychain.read(target), undefined);
     // The secret record travels on stdin only.
     assert.equal(records.size, 0);
+  } finally {
+    await rm(current.root, { recursive: true, force: true });
+  }
+});
+
+test("choosing the Windows credential backend starts no process", async () => {
+  const current = await state();
+  try {
+    // Starting powershell.exe only to learn that it starts costs as much as a
+    // real credential read. Its presence on disk answers the same question.
+    const started = [];
+    const executor = {
+      execute: async (command, args) => {
+        started.push([command, args]);
+        return { code: 0, stdout: "" };
+      },
+    };
+    const probed = [];
+    const available = await createCredentialStore(
+      current.paths.credentialsDir,
+      current.locks,
+      current.security,
+      {
+        platform: "win32",
+        executor,
+        isFile: (path) => {
+          probed.push(path);
+          return true;
+        },
+      },
+    );
+    assert.equal(available.diagnostic().backend, "windows-credential-manager");
+    assert.deepEqual(probed, [powerShellExecutable()]);
+
+    const missing = await createCredentialStore(
+      current.paths.credentialsDir,
+      current.locks,
+      current.security,
+      { platform: "win32", executor, isFile: () => false },
+    );
+    assert.equal(missing.diagnostic().backend, "file");
+    assert.deepEqual(started, []);
   } finally {
     await rm(current.root, { recursive: true, force: true });
   }

@@ -19,6 +19,10 @@ export interface LockOptions {
 export class ProfileLockManager {
   private readonly heldKeys = new Set<string>();
   private readonly operationKeys = new AsyncLocalStorage<Set<string>>();
+  // Hardening the lock directory is one helper process on Windows, and a
+  // command takes several locks. One manager serves one command, so the
+  // directory is hardened once and every later lock reuses that result.
+  private lockDirectoryReady: Promise<void> | undefined;
 
   constructor(
     private readonly stateDir: string,
@@ -73,10 +77,11 @@ export class ProfileLockManager {
     const staleMs = options.staleMs ?? 60_000;
     const pollMs = options.pollMs ?? 25;
     const lockDir = join(this.stateDir, "locks");
-    await secureDirectory(lockDir, this.security);
+    await this.ensureLockDirectory(lockDir);
     const digest = createHash("sha256").update(profileName).digest("hex");
     const lockPath = join(lockDir, `${digest}.lock`);
     const started = Date.now();
+    let directoryRestored = false;
 
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- acquisition retries until success or timeout
     while (true) {
@@ -84,7 +89,16 @@ export class ProfileLockManager {
       try {
         handle = await open(lockPath, "wx", 0o600);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        // The directory was hardened earlier in this command and has been
+        // removed since. Create and harden it again, once.
+        if (code === "ENOENT" && !directoryRestored) {
+          directoryRestored = true;
+          this.lockDirectoryReady = undefined;
+          await this.ensureLockDirectory(lockDir);
+          continue;
+        }
+        if (code !== "EEXIST") throw error;
       }
       if (handle !== undefined) {
         try {
@@ -136,6 +150,19 @@ export class ProfileLockManager {
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
+  }
+
+  private ensureLockDirectory(lockDir: string): Promise<void> {
+    if (this.lockDirectoryReady === undefined) {
+      const ready = secureDirectory(lockDir, this.security);
+      this.lockDirectoryReady = ready;
+      // A failure is not remembered: the next lock tries again.
+      ready.catch(() => {
+        if (this.lockDirectoryReady === ready)
+          this.lockDirectoryReady = undefined;
+      });
+    }
+    return this.lockDirectoryReady;
   }
 
   private async isRecoverable(

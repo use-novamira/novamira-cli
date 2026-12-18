@@ -4,7 +4,7 @@
 // Every powershell.exe invocation starts with these. `-ExecutionPolicy Bypass`
 // applies to this process only and is required for the inbox cmdlets to work at
 // all: module autoloading runs the module's own manifest, so under the client
-// default of `Restricted` even `Get-Acl` fails with "the module could not be
+// default of `Restricted` even `Add-Type` fails with "the module could not be
 // loaded". The script is always our own inline text, never a file on disk.
 export const POWERSHELL_PREFIX = [
   "-NoProfile",
@@ -16,8 +16,8 @@ export const POWERSHELL_PREFIX = [
 
 // PowerShell 7 exports a `PSModulePath` that points at its own module tree. A
 // `powershell.exe` (5.1) child that inherits it resolves the inbox modules to
-// the PowerShell 7 builds and cannot load them, so `Get-Acl`, `Add-Type`, and
-// `Start-Process` all fail with "the module could not be loaded". Dropping the
+// the PowerShell 7 builds and cannot load them, so cmdlets such as `Add-Type`
+// fail with "the module could not be loaded". Dropping the
 // variable makes Windows PowerShell rebuild its own default path. This matters
 // whenever the CLI is launched from a PowerShell 7 session, not only in CI.
 export function powerShellEnvironment(

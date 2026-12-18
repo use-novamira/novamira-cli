@@ -282,30 +282,38 @@ const UNSAFE_RESULT = "unsafe";
 // reads `$sid`, `$path`, `$directory`, and `$action`, and leaves the verdict in
 // `$safe`.
 //
-// `apply` mutates the object `Get-Acl` returns instead of constructing a fresh
-// `DirectorySecurity`/`FileSecurity`. A newly constructed security object marks
-// every section dirty, so `Set-Acl` also tries to write the SACL, which needs
-// SeSecurityPrivilege and therefore fails for ordinary accounts even when the
-// resulting DACL would have been correct. Mutating the fetched object marks
-// only the owner and DACL sections.
+// The descriptor is read and written with the .NET methods, not with `Get-Acl`
+// and `Set-Acl`. The cmdlets make every helper load the PowerShell security
+// module before it can touch a path, and `Set-Acl` also demands
+// SeSecurityPrivilege over a path that is already owner-only. powershell.exe
+// is always Windows PowerShell 5.1 on .NET Framework, where these methods
+// exist.
 //
-// A `Set-Acl` failure is recorded rather than raised: the verification below is
-// the authority, so a privilege error over an ACL that is already owner-only is
-// not a failure, while a genuinely unsafe result still is.
+// `apply` mutates the descriptor it read instead of constructing a fresh
+// `DirectorySecurity`/`FileSecurity`, so only the owner and DACL sections it
+// changed are written back.
+//
+// A write failure is recorded rather than raised: the verification below is
+// the authority, so an error over an ACL that is already owner-only is not a
+// failure, while a genuinely unsafe result still is.
+const READ_DESCRIPTOR =
+  "if($directory){[System.IO.Directory]::GetAccessControl($path)}else{[System.IO.File]::GetAccessControl($path)}";
+const WRITE_DESCRIPTOR =
+  "if($directory){[System.IO.Directory]::SetAccessControl($path,$acl)}else{[System.IO.File]::SetAccessControl($path,$acl)}";
 const ACL_TARGET_BODY = [
   "$safe=$false",
   "$applyError=''",
   `if($action -eq 'apply'){try{${[
-    "$acl=Get-Acl -LiteralPath $path",
+    `$acl=${READ_DESCRIPTOR}`,
     "$current=$acl.GetOwner([System.Security.Principal.SecurityIdentifier])",
     "if($null -eq $current -or $current.Value -ne $sid.Value){$acl.SetOwner($sid)}",
     "$acl.SetAccessRuleProtection($true,$false)",
     "foreach($existing in @($acl.GetAccessRules($true,$false,[System.Security.Principal.SecurityIdentifier]))){$acl.PurgeAccessRules($existing.IdentityReference)}",
     "$inherit=if($directory){[System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[System.Security.AccessControl.InheritanceFlags]::None}",
     "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,[System.Security.AccessControl.FileSystemRights]::FullControl,$inherit,[System.Security.AccessControl.PropagationFlags]::None,[System.Security.AccessControl.AccessControlType]::Allow))",
-    "Set-Acl -LiteralPath $path -AclObject $acl",
+    WRITE_DESCRIPTOR,
   ].join(";")}}catch{$applyError=$_.Exception.Message}}`,
-  "$actual=Get-Acl -LiteralPath $path",
+  `$actual=${READ_DESCRIPTOR}`,
   "$rules=@($actual.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]))",
   // `$actual.Owner` is the translated NTAccount form (`COMPUTER\user`),
   // which never equals an SID string. Compare SID to SID.
@@ -361,8 +369,8 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
       this.arguments(path, directory, "apply"),
     );
     if (code === 0) return;
-    // Windows can refuse `Set-Acl` for want of SeSecurityPrivilege even when
-    // the owner-only ACL it would have written is already in place. Only a
+    // Windows can refuse the write even when the owner-only ACL it would have
+    // written is already in place. Only a
     // postcondition that verifies as safe rescues the failure; an unsafe or
     // unreadable one stays an error, so the security contract never weakens.
     let verified: boolean;
@@ -447,7 +455,7 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
   // stdin is decoded as UTF-8 explicitly. Node writes the payload as UTF-8,
   // but `[Console]::In` decodes with `[Console]::InputEncoding`, which under
   // powershell.exe 5.1 is the console code page (437/850/1252) - `C:\Users\
-  // José\...` would arrive as `JosÃ©` and every `Get-Acl` on it would fail.
+  // José\...` would arrive as `JosÃ©` and every ACL read on it would fail.
   // The single-path scripts are unaffected because their path travels in the
   // `-Command` argument, which Windows hands over as UTF-16. Verdicts are
   // ASCII, so the output encoding needs no such care.

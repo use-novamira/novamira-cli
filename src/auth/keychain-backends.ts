@@ -6,7 +6,10 @@ import {
   powerShellEnvironment,
   powerShellLiteral,
 } from "../config/powershell.js";
-import { powerShellExecutable } from "../config/windows-programs.js";
+import {
+  isExistingFile,
+  powerShellExecutable,
+} from "../config/windows-programs.js";
 import { CliError } from "../errors.js";
 import {
   BackendUnavailableError,
@@ -198,22 +201,19 @@ public static class NovamiraCredential {
 }`;
 
 export class WindowsCredentialManagerBackend extends CommandCredentialBackend {
-  async probe(): Promise<boolean> {
-    try {
-      return (
-        (
-          await this.executor.execute(
-            powerShellExecutable(),
-            [...POWERSHELL_PREFIX, "$PSVersionTable.PSVersion.ToString()"],
-            "",
-            powerShellEnvironment(),
-          )
-        ).code === 0
-      );
-    } catch (error) {
-      if (error instanceof BackendUnavailableError) return false;
-      return false;
-    }
+  constructor(
+    executor?: CommandExecutor,
+    private readonly isFile: (path: string) => boolean = isExistingFile,
+  ) {
+    super(executor);
+  }
+
+  // Starting powershell.exe only to learn that it starts costs as much as a
+  // real credential read, on every command. Its presence on disk answers the
+  // same question, and the file fallback needs PowerShell for its ACLs too, so
+  // nothing that worked with a started probe stops working with this one.
+  probe(): Promise<boolean> {
+    return Promise.resolve(this.isFile(powerShellExecutable()));
   }
 
   async read(account: string): Promise<string | undefined> {
@@ -270,9 +270,10 @@ export type OsCredentialBackend =
 export function osCredentialBackend(
   platform: NodeJS.Platform,
   executor: CommandExecutor = new SpawnCommandExecutor(),
+  isFile?: (path: string) => boolean,
 ): OsCredentialBackend {
   if (platform === "darwin") return new MacOsKeychainBackend(executor);
   if (platform === "win32")
-    return new WindowsCredentialManagerBackend(executor);
+    return new WindowsCredentialManagerBackend(executor, isFile);
   return new LinuxSecretServiceBackend(executor);
 }

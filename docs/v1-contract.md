@@ -269,20 +269,22 @@ OS-backed storage uses service `ai.novamira.cli` and an account equal to the sta
 1. macOS `security` generic-password records.
 2. Linux `secret-tool` Secret Service records.
 3. Windows Credential Manager records through PowerShell `Add-Type` P/Invoke of inbox Advapi32 `CredReadW`, `CredWriteW`, and `CredDeleteW`. Credential blobs use compact UTF-8 so realistic access and refresh token pairs fit under Windows' 2,560-byte blob limit; reads retain compatibility with the UTF-16 records written by CLI 1.0.x.
-4. Explicit file fallback under the platform credential directory, selected with `NOVAMIRA_CREDENTIAL_BACKEND=file` (or automatically only when the platform credential command is unavailable).
+4. Explicit file fallback under the platform credential directory, selected with `NOVAMIRA_CREDENTIAL_BACKEND=file` (or automatically only when the platform credential command is unavailable). On Windows the command counts as available when `powershell.exe` exists at its full path; no process is started to find out, because the fallback needs PowerShell for its ACLs as well.
 
 The spike rejected `keytar`, `@github/keytar`, `@napi-rs/keyring`, and `cross-keychain` as runtime dependencies because their native/optional-native payloads conflict with package acceptance. Platform tools receive arguments through `spawn`/`execFile`, never shell interpolation, and secrets are passed on stdin where supported.
 
 Fallback files are `credentials/v1/<account>.json`, written under the profile lock by owner-only temporary file, fsync, atomic rename, and directory fsync where supported. A missing file or parent directory is an absent credential, including after refresh failure removes a record; an existing profile can authorize again. Reads check for absence before invoking the ACL helper and still verify permissions before reading any credential contents. ACL failures are not treated as absence unless the path is confirmed missing. Unix directories/files are verified as `0700`/`0600` with the current UID. Windows uses the current SID, not a username or Unix mode bit:
 
 1. Resolve `[System.Security.Principal.WindowsIdentity]::GetCurrent().User`.
-2. Read the existing descriptor with `Get-Acl -LiteralPath` and mutate it. A freshly constructed `FileSecurity`/`DirectorySecurity` marks every section dirty, so `Set-Acl` also attempts the SACL, which needs `SeSecurityPrivilege` and therefore fails for ordinary accounts even when the resulting DACL would have been correct; mutating the fetched object marks only the owner and DACL sections.
+2. Read the existing descriptor with `[System.IO.File]::GetAccessControl` or, for a directory, `[System.IO.Directory]::GetAccessControl`, and mutate it, so only the owner and DACL sections that changed are written back. The .NET methods are used instead of `Get-Acl` and `Set-Acl` because the cmdlets make every helper load the PowerShell security module first, and `Set-Acl` also demands `SeSecurityPrivilege` over a path that is already owner-only. `powershell.exe` is always Windows PowerShell 5.1 on .NET Framework, where these methods exist.
 3. Call `SetAccessRuleProtection($true, $false)` to remove inherited access, and purge every remaining explicit rule.
 4. Set the owner to the current SID and add one allow rule for that SID with full control. Directory rules use container/object inheritance; file rules use none.
-5. Apply with `Set-Acl -LiteralPath` and re-read with `Get-Acl`. A `Set-Acl` failure is recorded, not raised: the re-read is the authority, so a privilege error over an ACL that is already owner-only is not a failure while a genuinely unsafe result still is.
+5. Apply with the matching `SetAccessControl` method and re-read the descriptor. A write failure is recorded, not raised: the re-read is the authority, so an error over an ACL that is already owner-only is not a failure while a genuinely unsafe result still is.
 6. Accept only a protected ACL whose owner is the current SID and whose explicit/inherited allow or deny rules mention no other SID. Reject unverifiable ACLs and remove an unsafe temporary file.
 
 Windows resolves a bare program name against the current directory before `PATH`, so no Windows program is started by name alone. `powershell.exe`, `rundll32.exe` and `cmd.exe` are started by full path under `%SystemRoot%\System32`, falling back to `C:\Windows` when the variable is missing or is not a full drive path. `novamira update` starts the `npm.cmd` shim through that `cmd.exe` with `NoDefaultCurrentDirectoryInExePath=1`, which stops `cmd.exe` from looking for the shim in the current directory, and starts `bun.exe` by the full path found in a `PATH` entry that is itself a full path.
+
+Each helper is a new `powershell.exe` process, which is what a command spends most of its local time on, so work is not repeated inside one command: the lock directory is hardened once however many locks the command takes, while every lock file is still hardened on its own.
 
 Every `powershell.exe` invocation passes the same prefix, `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command`, so the call sites cannot drift apart. The policy override is process-scoped hardening rather than a fix for any observed failure: the command is always inline text this CLI generates, never a script file on disk, so a machine or user policy governing script execution should not be able to change how it runs.
 
@@ -294,7 +296,7 @@ The batch shape hardens or verifies many paths in one helper process, because a 
 
 ```powershell
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl = Get-Acl -LiteralPath $Path
+$acl = [IO.File]::GetAccessControl($Path)
 $acl.SetOwner($sid)
 $acl.SetAccessRuleProtection($true, $false)
 foreach ($existing in @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))) {
@@ -306,8 +308,8 @@ $rule = [Security.AccessControl.FileSystemAccessRule]::new(
   [Security.AccessControl.AccessControlType]::Allow
 )
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $Path -AclObject $acl
-$actual = Get-Acl -LiteralPath $Path
+[IO.File]::SetAccessControl($Path, $acl)
+$actual = [IO.File]::GetAccessControl($Path)
 $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 $owner = $actual.GetOwner([Security.Principal.SecurityIdentifier])
 if (-not $actual.AreAccessRulesProtected -or $null -eq $owner -or
@@ -318,9 +320,9 @@ if (-not $actual.AreAccessRulesProtected -or $null -eq $owner -or
       [Security.AccessControl.FileSystemRights]::FullControl)) { exit 3 }
 ```
 
-Ownership is compared SID to SID. `Get-Acl`'s `.Owner` property is the translated `NTAccount` form (`COMPUTER\user`), which never equals an SID string, so comparing against it rejects every correctly hardened path.
+Ownership is compared SID to SID. The translated `NTAccount` form of the owner (`COMPUTER\user`) never equals an SID string, so comparing against it rejects every correctly hardened path.
 
-The sample above is the single-path shape; the batch shape runs the identical body per stdin line and writes a verdict instead of exiting. Directory targets add `ContainerInherit,ObjectInherit` to the rule's inheritance flags; file targets use `None`. The `cross-keychain@1.1.0` spike demonstrated the same no-shell platform command shape and an inbox Windows Credential Manager P/Invoke backend, but its optional `@napi-rs/keyring` dependency made it unsuitable as a runtime dependency. This uses inbox PowerShell/.NET ACL APIs and is independent of localized `icacls` output. File fallback is not OS-backed encryption, so every backend diagnostic and first use warns without printing the path's contents.
+The sample above is the single-path shape for a file; the batch shape runs the identical body per stdin line and writes a verdict instead of exiting. Directory targets use the `[IO.Directory]` methods and add `ContainerInherit,ObjectInherit` to the rule's inheritance flags; file targets use `None`. The `cross-keychain@1.1.0` spike demonstrated the same no-shell platform command shape and an inbox Windows Credential Manager P/Invoke backend, but its optional `@napi-rs/keyring` dependency made it unsuitable as a runtime dependency. This uses inbox PowerShell/.NET ACL APIs and is independent of localized `icacls` output. File fallback is not OS-backed encryption, so every backend diagnostic and first use warns without printing the path's contents.
 
 ## Fixtures
 

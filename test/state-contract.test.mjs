@@ -576,13 +576,25 @@ test("locks coordinate independent managers, stale owners recover, and failed at
     );
     assert.ok(calls[0][1][5].includes("$path='C:\\State'"));
 
-    // `Set-Acl` over a freshly constructed security object marks every section
-    // dirty, so Windows demands SeSecurityPrivilege for the SACL and refuses
-    // the write on ordinary accounts even when the resulting DACL would be
-    // correct. The script must mutate the object `Get-Acl` returned, and must
-    // let the verification below decide, rather than raising the Set-Acl error.
+    // The descriptor is read and written through .NET directly. `Get-Acl` and
+    // `Set-Acl` make every helper load the PowerShell security module first,
+    // and `Set-Acl` also demands SeSecurityPrivilege over a path that is
+    // already owner-only. The script must still mutate the descriptor it read
+    // instead of constructing a fresh one, and must let the verification
+    // below decide rather than raising the write error.
     const applyScript = calls[0][1][5];
-    assert.ok(applyScript.includes("$acl=Get-Acl -LiteralPath $path"));
+    const readDescriptor =
+      "if($directory){[System.IO.Directory]::GetAccessControl($path)}else{[System.IO.File]::GetAccessControl($path)}";
+    assert.ok(applyScript.includes(`$acl=${readDescriptor}`));
+    assert.ok(
+      applyScript.includes(
+        "if($directory){[System.IO.Directory]::SetAccessControl($path,$acl)}else{[System.IO.File]::SetAccessControl($path,$acl)}",
+      ),
+    );
+    for (const [, args] of calls) {
+      assert.ok(args[5].includes(`$actual=${readDescriptor}`));
+      assert.doesNotMatch(args[5], /\b(?:Get|Set)-Acl\b/);
+    }
     assert.ok(!applyScript.includes("DirectorySecurity]::new()"));
     assert.ok(!applyScript.includes("FileSecurity]::new()"));
     assert.ok(
@@ -601,7 +613,7 @@ test("locks coordinate independent managers, stale owners recover, and failed at
     await assert.rejects(broken.secureFile("C:\\State\\config.json"));
 
     // PowerShell 7 exports its own module tree; a powershell.exe 5.1 child that
-    // inherits it cannot load the inbox modules Get-Acl lives in.
+    // inherits it cannot load the inbox modules its cmdlets live in.
     const sanitized = powerShellEnvironment({
       PATH: "/usr/bin",
       PSModulePath: "C:\\Program Files\\PowerShell\\7\\Modules",
@@ -667,9 +679,9 @@ test("a batch that fails part way keeps the records it already replaced", async 
   }
 });
 
-test("a failed Set-Acl succeeds only when the postcondition verifies as safe", async () => {
-  // Windows reports a missing SeSecurityPrivilege even when the owner-only ACL
-  // it was asked to write is already in place.
+test("a failed ACL write succeeds only when the postcondition verifies as safe", async () => {
+  // Windows can refuse the write even when the owner-only ACL it was asked to
+  // write is already in place.
   const scripts = [];
   const rescued = new WindowsFileSecurity({
     run: async (_command, args) => {
@@ -749,6 +761,10 @@ test("batched ACL checks answer per target, in order, without inlining paths", a
     ),
   );
   assert.ok(args[5].includes("$action='verify'"));
+  // The batch runs the same per-target body as the single-path shape, so it
+  // reads the descriptor through .NET as well.
+  assert.ok(args[5].includes("[System.IO.File]::GetAccessControl($path)"));
+  assert.doesNotMatch(args[5], /\b(?:Get|Set)-Acl\b/);
   assert.equal(
     input,
     "dC:\\State\nfC:\\State\\missing.json\nfC:\\State\\config.json\n",
@@ -1032,4 +1048,88 @@ test("Windows programs are started by absolute path, never by a bare name", () =
   assert.throws(() =>
     findOnWindowsPath("bin\\bun.exe", { Path: "C:\\tools" }, isFile),
   );
+});
+
+function recordingLockSecurity() {
+  const calls = [];
+  return {
+    calls,
+    count: (kind) => calls.filter((call) => call.kind === kind).length,
+    security: {
+      secureDirectory: async (path) => {
+        calls.push({ kind: "directory", path });
+      },
+      secureFile: async (path) => {
+        calls.push({ kind: "file", path });
+      },
+    },
+  };
+}
+
+test("a lock manager hardens its lock directory once, however many locks it takes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "novamira-lock-directory-"));
+  try {
+    const paths = platformPaths({ NOVAMIRA_HOME: root }, "linux", root);
+    const recorded = recordingLockSecurity();
+    const locks = new ProfileLockManager(paths.stateDir, recorded.security);
+    await locks.withLock("first", async () => undefined);
+    await locks.withLock("second", async () => undefined);
+    await (
+      await locks.acquire("third")
+    )();
+    // Two locks requested at once share the single hardening as well.
+    await Promise.all([
+      locks.withLock("fourth", async () => undefined),
+      locks.withLock("fifth", async () => undefined),
+    ]);
+    assert.equal(recorded.count("directory"), 1);
+    assert.deepEqual(recorded.calls[0], {
+      kind: "directory",
+      path: join(paths.stateDir, "locks"),
+    });
+    // Every lock file is still hardened on its own.
+    assert.equal(recorded.count("file"), 5);
+
+    // Another manager is another command: it hardens the directory again.
+    const next = recordingLockSecurity();
+    await new ProfileLockManager(paths.stateDir, next.security).withLock(
+      "first",
+      async () => undefined,
+    );
+    assert.equal(next.count("directory"), 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a lock directory that could not be hardened, or that disappears, is hardened again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "novamira-lock-directory-"));
+  try {
+    const paths = platformPaths({ NOVAMIRA_HOME: root }, "linux", root);
+    const recorded = recordingLockSecurity();
+    let refuse = true;
+    const security = {
+      ...recorded.security,
+      secureDirectory: async (path) => {
+        await recorded.security.secureDirectory(path);
+        if (refuse) throw new Error("ACL helper refused");
+      },
+    };
+    const locks = new ProfileLockManager(paths.stateDir, security);
+    await assert.rejects(
+      locks.withLock("first", async () => undefined),
+      /ACL helper refused/,
+    );
+    assert.equal(recorded.count("file"), 0);
+    refuse = false;
+    await locks.withLock("first", async () => undefined);
+    assert.equal(recorded.count("directory"), 2);
+
+    await rm(join(paths.stateDir, "locks"), { recursive: true, force: true });
+    assert.equal(await locks.withLock("second", async () => "held"), "held");
+    assert.equal(recorded.count("directory"), 3);
+    assert.equal(recorded.count("file"), 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

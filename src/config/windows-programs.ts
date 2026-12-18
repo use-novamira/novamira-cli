@@ -68,7 +68,8 @@ export function powerShellExecutable(
   );
 }
 
-function isExistingFile(path: string): boolean {
+/** Whether a path names an existing file. A missing path is `false`. */
+export function isExistingFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch {
