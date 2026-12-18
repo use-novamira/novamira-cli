@@ -5,6 +5,8 @@
 ### Changed
 
 - The CLI now requires Node.js 22.12 or newer.
+- On Windows the CLI starts PowerShell, the browser launcher and the package
+  manager by their full path.
 - The installers put the Novamira skill in the folders where Antigravity,
   Antigravity CLI, fx, Goose and Zencoder now look for their skills.
 

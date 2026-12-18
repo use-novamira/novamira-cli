@@ -5,6 +5,10 @@ import { spawn } from "node:child_process";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import {
+  findOnWindowsPath,
+  windowsSystemProgram,
+} from "../config/windows-programs.js";
 import { CliError } from "../errors.js";
 import { DEFAULT_REGISTRY, PACKAGE_NAME } from "./registry.js";
 
@@ -64,6 +68,59 @@ export function installCommandFor(
   return { command: "npm.cmd", args, shell: true };
 }
 
+/** How the operating system is asked to start an install command. */
+export interface InstallSpawn {
+  readonly file: string;
+  readonly args: readonly string[];
+  /** Pass the arguments to Windows exactly as written, without requoting. */
+  readonly verbatim: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
+}
+
+function notFound(command: string): CliError {
+  return new CliError(
+    "usage_error",
+    `${command} is required to update the CLI but was not found in PATH.`,
+  );
+}
+
+/**
+ * Turn an install command into the process to start. On Windows nothing is
+ * started by bare name, because Windows would look in the current directory
+ * first (see `windows-programs.ts`):
+ *
+ * - A `.cmd` shim needs cmd.exe. cmd.exe is named by full path and given
+ *   `NoDefaultCurrentDirectoryInExePath`, which stops it from looking for the
+ *   shim in the current directory. The command line is the one Node's own
+ *   `shell` option would build.
+ * - An executable is found on PATH and started by full path.
+ */
+export function installSpawnFor(
+  command: InstallCommand,
+  platform: NodeJS.Platform = process.platform,
+  environment: NodeJS.ProcessEnv = process.env,
+  isFile?: (path: string) => boolean,
+): InstallSpawn {
+  if (platform !== "win32")
+    return { file: command.command, args: command.args, verbatim: false };
+  if (command.shell === true)
+    return {
+      file: windowsSystemProgram("cmd.exe", environment),
+      // The shell takes one command line: its arguments were checked to need no quoting.
+      args: [
+        "/d",
+        "/s",
+        "/c",
+        `"${[command.command, ...command.args].join(" ")}"`,
+      ],
+      verbatim: true,
+      environment: { ...environment, NoDefaultCurrentDirectoryInExePath: "1" },
+    };
+  const file = findOnWindowsPath(`${command.command}.exe`, environment, isFile);
+  if (file === undefined) throw notFound(command.command);
+  return { file, args: command.args, verbatim: false };
+}
+
 export class SpawnInstallRunner implements InstallRunner {
   constructor(private readonly timeoutMs = 300_000) {}
 
@@ -71,14 +128,14 @@ export class SpawnInstallRunner implements InstallRunner {
     command: InstallCommand,
     onOutput: (chunk: string) => void,
   ): Promise<number> {
+    const start = installSpawnFor(command);
     return new Promise<number>((resolve, reject) => {
-      const shell = command.shell === true;
-      // The shell takes one command line: its arguments were checked to need no quoting.
-      const child = spawn(
-        shell ? [command.command, ...command.args].join(" ") : command.command,
-        shell ? [] : [...command.args],
-        { shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-      );
+      const child = spawn(start.file, [...start.args], {
+        windowsHide: true,
+        windowsVerbatimArguments: start.verbatim,
+        stdio: ["ignore", "pipe", "pipe"],
+        ...(start.environment === undefined ? {} : { env: start.environment }),
+      });
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -92,10 +149,7 @@ export class SpawnInstallRunner implements InstallRunner {
         clearTimeout(timer);
         reject(
           error.code === "ENOENT"
-            ? new CliError(
-                "usage_error",
-                `${command.command} is required to update the CLI but was not found in PATH.`,
-              )
+            ? notFound(command.command)
             : new CliError(
                 "internal_error",
                 `${command.command} could not be started.`,

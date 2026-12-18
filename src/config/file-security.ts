@@ -10,6 +10,7 @@ import {
   powerShellLiteral,
   powerShellStdinLine,
 } from "./powershell.js";
+import { powerShellExecutable } from "./windows-programs.js";
 
 export interface FileSecurity {
   secureDirectory(path: string): Promise<void>;
@@ -356,7 +357,7 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
 
   private async apply(path: string, directory: boolean): Promise<void> {
     const code = await this.runner.run(
-      "powershell.exe",
+      powerShellExecutable(),
       this.arguments(path, directory, "apply"),
     );
     if (code === 0) return;
@@ -376,7 +377,7 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
 
   private async verify(path: string, directory: boolean): Promise<boolean> {
     const code = await this.runner.run(
-      "powershell.exe",
+      powerShellExecutable(),
       this.arguments(path, directory, "verify"),
     );
     if (code === UNSAFE_ACL_EXIT_CODE) return false;
@@ -396,7 +397,7 @@ export class WindowsFileSecurity implements VerifiedFileSecurity {
       )
       .join("");
     const result = await this.runner.runWithInput(
-      "powershell.exe",
+      powerShellExecutable(),
       this.batchArguments(action),
       input,
     );

@@ -27,6 +27,11 @@ import {
   WindowsFileSecurity,
 } from "../dist/config/file-security.js";
 import { powerShellEnvironment } from "../dist/config/powershell.js";
+import {
+  findOnWindowsPath,
+  powerShellExecutable,
+  windowsSystemProgram,
+} from "../dist/config/windows-programs.js";
 import { ProfileLockManager } from "../dist/config/lock.js";
 import { platformPaths } from "../dist/config/paths.js";
 import { ProfileStore, validateProfileName } from "../dist/config/profiles.js";
@@ -546,7 +551,9 @@ test("locks coordinate independent managers, stale owners recover, and failed at
     assert.equal(await windows.verifyDirectory("C:\\State"), true);
     assert.equal(await windows.verifyFile("C:\\State\\config.json"), true);
     assert.equal(calls.length, 4);
-    assert.equal(calls[0][0], "powershell.exe");
+    // Never the bare name: Windows would look in the current directory first.
+    for (const [command] of calls)
+      assert.equal(command, powerShellExecutable());
     for (const [, args] of calls) {
       // `$args` never binds under `-Command`; every input must be inlined.
       assert.deepEqual(args.slice(0, 5), [
@@ -720,7 +727,7 @@ test("batched ACL checks answer per target, in order, without inlining paths", a
   assert.deepEqual(await security.verifyMany(targets), [true, false, true]);
   assert.equal(batched.length, 1);
   const [command, args, input] = batched[0];
-  assert.equal(command, "powershell.exe");
+  assert.equal(command, powerShellExecutable());
   assert.deepEqual(args.slice(0, 5), [
     "-NoProfile",
     "-NonInteractive",
@@ -958,4 +965,71 @@ test("Ctrl-C kills the ACL helper the CLI started", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Windows programs are started by absolute path, never by a bare name", () => {
+  // Windows resolves a bare program name against the current directory before
+  // PATH, so a name alone would start whatever file of that name sits in the
+  // folder the command is run from.
+  assert.equal(
+    powerShellExecutable({ SystemRoot: "D:\\WinNT" }),
+    "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  );
+  assert.equal(
+    windowsSystemProgram("cmd.exe", { windir: "C:\\Windows" }),
+    "C:\\Windows\\System32\\cmd.exe",
+  );
+  assert.equal(
+    windowsSystemProgram("rundll32.exe", { SYSTEMROOT: "E:\\W" }),
+    "E:\\W\\System32\\rundll32.exe",
+  );
+  // A root that is missing or not a full drive path is never trusted: it
+  // would resolve against the current directory again.
+  for (const SystemRoot of [
+    undefined,
+    "",
+    "Windows",
+    ".\\Windows",
+    "\\Windows",
+  ])
+    assert.equal(
+      windowsSystemProgram("cmd.exe", { SystemRoot }),
+      "C:\\Windows\\System32\\cmd.exe",
+    );
+  assert.throws(() => windowsSystemProgram("..\\cmd.exe", {}));
+  assert.throws(() => windowsSystemProgram("C:\\cmd.exe", {}));
+
+  // A program the user installed is looked up on PATH only, in order, and
+  // only in entries that are full paths.
+  const probed = [];
+  const present = new Set([
+    "C:\\Users\\a\\.bun\\bin\\bun.exe",
+    "D:\\late\\bun.exe",
+  ]);
+  const isFile = (path) => {
+    probed.push(path);
+    return present.has(path);
+  };
+  assert.equal(
+    findOnWindowsPath(
+      "bun.exe",
+      {
+        Path: '.;C:\\tools;relative\\bin;;"C:\\Users\\a\\.bun\\bin";D:\\late',
+      },
+      isFile,
+    ),
+    "C:\\Users\\a\\.bun\\bin\\bun.exe",
+  );
+  assert.deepEqual(probed, [
+    "C:\\tools\\bun.exe",
+    "C:\\Users\\a\\.bun\\bin\\bun.exe",
+  ]);
+  assert.equal(
+    findOnWindowsPath("bun.exe", { PATH: "C:\\tools" }, isFile),
+    undefined,
+  );
+  assert.equal(findOnWindowsPath("bun.exe", {}, isFile), undefined);
+  assert.throws(() =>
+    findOnWindowsPath("bin\\bun.exe", { Path: "C:\\tools" }, isFile),
+  );
 });

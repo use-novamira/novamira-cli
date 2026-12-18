@@ -23,7 +23,11 @@ import {
   distTagsUrl,
   fetchLatestVersion,
 } from "../dist/update/registry.js";
-import { installCommandFor, installVersion } from "../dist/update/install.js";
+import {
+  installCommandFor,
+  installSpawnFor,
+  installVersion,
+} from "../dist/update/install.js";
 
 async function withHome(run) {
   const root = await mkdtemp(join(tmpdir(), "novamira-update-"));
@@ -589,5 +593,67 @@ test("version parsing rejects malformed identifiers and orders by ASCII", () => 
   assert.equal(
     compareSemver("1.0.9007199254740993", "1.0.9007199254740992"),
     1,
+  );
+});
+
+test("the update starts its package manager without looking in the current directory", () => {
+  const npmArgs = [
+    "install",
+    "--global",
+    "--ignore-scripts",
+    "--registry",
+    DEFAULT_REGISTRY,
+    "@novamira/cli@1.2.3",
+  ];
+  const environment = {
+    SystemRoot: "C:\\Windows",
+    Path: "C:\\Program Files\\nodejs;C:\\Users\\a\\.bun\\bin",
+  };
+
+  // npm is a .cmd shim, which only cmd.exe can start. cmd.exe is named by
+  // full path, and told not to look for the shim in the current directory.
+  const npm = installSpawnFor(
+    { command: "npm.cmd", args: npmArgs, shell: true },
+    "win32",
+    environment,
+  );
+  assert.equal(npm.file, "C:\\Windows\\System32\\cmd.exe");
+  assert.deepEqual(npm.args, [
+    "/d",
+    "/s",
+    "/c",
+    `"npm.cmd ${npmArgs.join(" ")}"`,
+  ]);
+  assert.equal(npm.verbatim, true);
+  assert.equal(npm.environment.NoDefaultCurrentDirectoryInExePath, "1");
+  assert.equal(npm.environment.Path, environment.Path);
+
+  // Bun is an executable: it is found on PATH and started by full path.
+  const bunArgs = ["add", "--global", "--registry", DEFAULT_REGISTRY, "x"];
+  const bun = installSpawnFor(
+    { command: "bun", args: bunArgs },
+    "win32",
+    environment,
+    (path) => path === "C:\\Users\\a\\.bun\\bin\\bun.exe",
+  );
+  assert.equal(bun.file, "C:\\Users\\a\\.bun\\bin\\bun.exe");
+  assert.deepEqual(bun.args, bunArgs);
+  assert.equal(bun.verbatim, false);
+  assert.throws(
+    () =>
+      installSpawnFor(
+        { command: "bun", args: bunArgs },
+        "win32",
+        environment,
+        () => false,
+      ),
+    { code: "usage_error", message: /bun is required .* not found in PATH/ },
+  );
+
+  // Elsewhere the program name goes to the system as it is: those systems do
+  // not look in the current directory.
+  assert.deepEqual(
+    installSpawnFor({ command: "npm", args: npmArgs }, "linux", {}),
+    { file: "npm", args: npmArgs, verbatim: false },
   );
 });

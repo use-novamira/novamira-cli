@@ -19,6 +19,7 @@ import {
 } from "../dist/config/file-security.js";
 import { ProfileLockManager } from "../dist/config/lock.js";
 import { platformPaths } from "../dist/config/paths.js";
+import { powerShellExecutable } from "../dist/config/windows-programs.js";
 import { redact } from "../dist/output/redact.js";
 
 const target = { profileName: "production", origin: "https://example.test" };
@@ -325,7 +326,7 @@ test("the Windows credential backend stores realistic tokens within the credenti
     // also enforces CRED_MAX_CREDENTIAL_BLOB_SIZE exactly as CredWriteW does.
     const executor = {
       execute: async (command, args, stdin = "") => {
-        assert.equal(command, "powershell.exe");
+        assert.equal(command, powerShellExecutable());
         assert.deepEqual(args.slice(0, 5), [
           "-NoProfile",
           "-NonInteractive",

@@ -8,6 +8,7 @@ import { setTimeout as setTimeoutPromise } from "node:timers/promises";
 import { CliError } from "../errors.js";
 import type { AbilityMetadataCache } from "../cache/ability-cache.js";
 import type { ProfileLockManager } from "../config/lock.js";
+import { windowsSystemProgram } from "../config/windows-programs.js";
 import {
   validateProfileName,
   DEFAULT_CLIENT_GRANT,
@@ -649,15 +650,17 @@ export interface BrowserCommand {
 // FileProtocolHandler passes the URL to Windows' registered browser without a
 // shell or executable script. PowerShell's Start-Process can exit successfully
 // without opening a browser when launched by a compiled desktop child.
+// rundll32.exe is named by full path, see `windows-programs.ts`.
 export function browserCommand(
   url: string,
   platform: NodeJS.Platform,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
 ): BrowserCommand {
   if (platform === "darwin")
     return { file: "open", args: [url], environment: {} };
   if (platform === "win32")
     return {
-      file: "rundll32.exe",
+      file: windowsSystemProgram("rundll32.exe", environment),
       args: ["url.dll,FileProtocolHandler", url],
       environment: {},
     };

@@ -6,6 +6,7 @@ import {
   powerShellEnvironment,
   powerShellLiteral,
 } from "../config/powershell.js";
+import { powerShellExecutable } from "../config/windows-programs.js";
 import { CliError } from "../errors.js";
 import {
   BackendUnavailableError,
@@ -202,7 +203,7 @@ export class WindowsCredentialManagerBackend extends CommandCredentialBackend {
       return (
         (
           await this.executor.execute(
-            "powershell.exe",
+            powerShellExecutable(),
             [...POWERSHELL_PREFIX, "$PSVersionTable.PSVersion.ToString()"],
             "",
             powerShellEnvironment(),
@@ -250,7 +251,7 @@ export class WindowsCredentialManagerBackend extends CommandCredentialBackend {
     ].join("\n");
     // Source is fixed code, not secret data. The secret record is supplied only on stdin.
     return this.executor.execute(
-      "powershell.exe",
+      powerShellExecutable(),
       [
         ...POWERSHELL_PREFIX,
         `$env:NOVAMIRA_CREDENTIAL_SOURCE=@'\n${WINDOWS_CREDENTIAL_SCRIPT}\n'@;${command}`,

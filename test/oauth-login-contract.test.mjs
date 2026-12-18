@@ -1254,8 +1254,10 @@ test("the browser command passes the authorization URL without a shell", () => {
     args: [url],
     environment: {},
   });
-  const windows = browserCommand(url, "win32");
-  assert.equal(windows.file, "rundll32.exe");
+  // By full path: a bare name would start a rundll32.exe from the current
+  // directory if one were there.
+  const windows = browserCommand(url, "win32", { SystemRoot: "C:\\Windows" });
+  assert.equal(windows.file, "C:\\Windows\\System32\\rundll32.exe");
   assert.deepEqual(windows.args, ["url.dll,FileProtocolHandler", url]);
   assert.deepEqual(windows.environment, {});
 });
