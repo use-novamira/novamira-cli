@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,3 +129,48 @@ test("diagnostics redact secret keys and values and never use ANSI in JSON mode"
   assert.doesNotMatch(output.read().stdout + output.read().stderr, /\u001b\[/);
   assert.equal(JSON.parse(output.read().stdout).ok, false);
 });
+
+test(
+  "a local file the CLI may not open is named in the error and the verbose diagnostic",
+  {
+    skip:
+      process.platform === "win32" || process.getuid?.() === 0
+        ? "file modes do not deny access here"
+        : false,
+  },
+  async () => {
+    const lockedHome = await mkdtemp(join(tmpdir(), "novamira-locked-"));
+    const configFile = join(lockedHome, "config.json");
+    try {
+      await writeFile(configFile, '{"version":1,"profiles":{}}', {
+        mode: 0o600,
+      });
+      await chmod(configFile, 0o000);
+      const output = capture();
+      assert.equal(
+        await main(["--verbose", "sites", "list"], output.streams, {
+          NOVAMIRA_HOME: lockedHome,
+          NOVAMIRA_UPDATE_CHECK: "0",
+          NO_COLOR: "1",
+        }),
+        1,
+      );
+      const { stderr } = output.read();
+      assert.ok(
+        stderr.includes(
+          `Error [internal_error]: Novamira cannot open ${configFile}: permission denied.`,
+        ),
+        stderr,
+      );
+      const diagnostic = JSON.parse(
+        stderr.split("\n")[0].replace(/^Diagnostic: /, ""),
+      );
+      assert.equal(diagnostic.error.kind, "internal_error");
+      assert.equal(diagnostic.error.reason, "EACCES open");
+      assert.doesNotMatch(stderr, /REDACTED/);
+    } finally {
+      await chmod(configFile, 0o600).catch(() => undefined);
+      await rm(lockedHome, { recursive: true, force: true });
+    }
+  },
+);

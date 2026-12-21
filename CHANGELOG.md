@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- When the CLI is not allowed to open one of its own files, the error now
+  names the file and says what to check, where it said only "An unexpected
+  internal error occurred".
+- `--verbose` now shows the kind of error and the system error behind it,
+  which it printed as `[REDACTED]`.
+
 ## 1.5.0
 
 ### Changed

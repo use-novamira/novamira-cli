@@ -74,9 +74,29 @@ export function exitCodeFor(error: CliError): number {
 }
 
 export function asCliError(error: unknown): CliError {
-  return error instanceof CliError
-    ? error
-    : new CliError("internal_error", "An unexpected internal error occurred.", {
-        cause: error,
-      });
+  if (error instanceof CliError) return error;
+  const deniedPath = accessDeniedPath(error);
+  if (deniedPath !== undefined) {
+    return new CliError(
+      "internal_error",
+      `Novamira cannot open ${deniedPath}: permission denied. Check that it belongs to your user and that the program running novamira can open it, then run novamira doctor.`,
+      { cause: error },
+    );
+  }
+  return new CliError(
+    "internal_error",
+    "An unexpected internal error occurred.",
+    { cause: error },
+  );
+}
+
+/** The local path a filesystem call was refused on, when that is the error. */
+function accessDeniedPath(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, path } = error as NodeJS.ErrnoException;
+  return (code === "EACCES" || code === "EPERM") &&
+    typeof path === "string" &&
+    path !== ""
+    ? path
+    : undefined;
 }

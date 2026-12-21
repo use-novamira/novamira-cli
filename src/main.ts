@@ -208,9 +208,19 @@ export async function main(
       resolvedOptions.color && environment.NO_COLOR === undefined && !json;
 
     if (resolvedOptions.verbose && !resolvedOptions.quiet) {
+      // Field names avoid "code", which redaction treats as an OAuth code.
       const diagnostic = redact({
         requestId,
-        error: cliError,
+        error: {
+          name: cliError.name,
+          kind: cliError.code,
+          message: cliError.message,
+          retryable: cliError.retryable,
+          ...(cliError.remoteCode === undefined
+            ? {}
+            : { remoteKind: cliError.remoteCode }),
+          ...systemReason(cliError.cause),
+        },
         colorEnabled,
       });
       streams.stderr.write(`Diagnostic: ${JSON.stringify(diagnostic)}\n`);
@@ -220,4 +230,12 @@ export async function main(
     else writeHumanFailure(streams, cliError);
     return exitCodeFor(cliError);
   }
+}
+
+/** The system error behind an unexpected failure, such as "EACCES open". */
+function systemReason(cause: unknown): { readonly reason?: string } {
+  if (!(cause instanceof Error)) return {};
+  const { code, syscall } = cause as NodeJS.ErrnoException;
+  if (typeof code !== "string") return {};
+  return { reason: typeof syscall === "string" ? `${code} ${syscall}` : code };
 }
